@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Indian Stock Trainer</title>
+<style>
+  body { margin:0; font-family:system-ui, sans-serif; background:#f5f7fb; color:#111 }
+  header { background:#0f1724; color:white; padding:12px 20px; display:flex; justify-content:space-between; align-items:center }
+  header h1 { margin:0; font-size:18px }
+  header button { background:#ef4444; color:white; border:none; padding:6px 12px; border-radius:6px; cursor:pointer }
+  .container { max-width:1200px; margin:20px auto; padding:0 20px }
+  .row { display:flex; gap:20px; flex-wrap:wrap }
+  .card { background:white; padding:16px; border-radius:10px; box-shadow:0 6px 20px rgba(10,20,40,0.06); flex:1 1 300px }
+  .small { font-size:13px; color:#475569 }
+  .index-card { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; }
+  .gainers-losers { display:flex; justify-content:space-between; gap:20px; flex-wrap:wrap; }
+  table { width:100%; border-collapse:collapse; margin-top:10px }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid #f1f5f9 }
+  .green { color:#16a34a; font-weight:600 }
+  .red { color:#dc2626; font-weight:600 }
+  input, button, select { padding:8px; border-radius:6px; border:1px solid #cbd5e1; font-size:14px }
+  button { cursor:pointer; background:#0f1724; color:white; border:none }
+  .search-suggestions { background:#fff; border:1px solid #e2e8f0; margin-top:4px; max-height:200px; overflow:auto; border-radius:6px; position:absolute; z-index:10; width:100% }
+  .suggest-item { padding:6px; cursor:pointer; border-bottom:1px solid #f1f5f9 }
+  .suggest-item:hover { background:#f8fafc }
+  #tv-widget-wrap { height:420px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Indian Stock Trainer</h1>
+  <div>
+    <span id="user-email" class="small">admin@example.com</span>
+    <button id="btn-logout">Logout</button>
+  </div>
+</header>
+
+<main class="container">
+  <!-- Market Summary -->
+  <section id="market-summary" class="row">
+    <div class="card">
+      <h3>India Indices</h3>
+      <div id="indices"></div>
+    </div>
+    <div class="card">
+      <h3>Top Gainers</h3>
+      <table id="gainers-table">
+        <thead><tr><th>Symbol</th><th>Price</th><th>Change%</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h3>Top Losers</h3>
+      <table id="losers-table">
+        <thead><tr><th>Symbol</th><th>Price</th><th>Change%</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Stock Search & Chart -->
+  <section id="stock-section" class="card" style="position:relative">
+    <h3>Search & Chart</h3>
+    <div style="display:flex; gap:10px; margin-bottom:10px">
+      <div style="flex:1; position:relative;">
+        <input id="search-input" placeholder="Search company by symbol or name" style="width:100%">
+        <div id="suggestions" class="search-suggestions hidden"></div>
+      </div>
+      <button id="btn-search">Search</button>
+    </div>
+    <h4 id="stock-name">Select a stock</h4>
+    <div id="tv-widget-wrap"></div>
+    <div style="margin-top:8px; display:flex; gap:10px; align-items:center;">
+      <div class="small">Price: <b id="live-price">-</b></div>
+      <div style="margin-left:auto; display:flex; gap:8px; align-items:center">
+        <input id="qty" type="number" min="1" value="1" style="width:100px"/>
+        <button id="btn-buy">Buy</button>
+        <button id="btn-sell" style="background:#ef4444">Sell</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Portfolio & Trades -->
+  <section class="row" style="margin-top:20px;">
+    <div class="card">
+      <h3>Portfolio</h3>
+      <div class="small">Balance: <b id="balance">₹100,000</b></div>
+      <table id="portfolio-table">
+        <thead><tr><th>Symbol</th><th>Qty</th><th>Avg Price</th><th>Curr Price</th><th>Value</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h3>Trade Log</h3>
+      <ul id="trade-log" style="max-height:260px; overflow:auto; padding-left:18px"></ul>
+    </div>
+  </section>
+
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@3.8.0/dist/lightweight-charts.standalone.production.js"></script>
+<script>
+const API_KEY = 'c933f15065e54a7b9d8908b084d72de1';
+const BASE_URL = 'https://api.twelvedata.com';
+let currentUser = { email:'admin@example.com', balance:100000, portfolio:{}, trades:[] };
+let selectedSymbol = '';
+let priceInterval = null;
+
+// Helper
+function money(x){ return '₹'+Number(x).toLocaleString('en-IN', { maximumFractionDigits:2 }); }
+
+// Fetch real-time price
+async function fetchPrice(symbol){
+  const res = await fetch(`${BASE_URL}/quote?symbol=${symbol}&apikey=${API_KEY}`);
+  const data = await res.json();
+  return parseFloat(data.close || 0);
+}
+
+// Fetch historical OHLC
+async function fetchOHLC(symbol){
+  const res = await fetch(`${BASE_URL}/time_series?symbol=${symbol}&interval=1min&apikey=${API_KEY}&outputsize=100`);
+  const data = await res.json();
+  return (data.values||[]).map(item=>({
+    time: new Date(item.datetime).getTime()/1000,
+    open: parseFloat(item.open),
+    high: parseFloat(item.high),
+    low: parseFloat(item.low),
+    close: parseFloat(item.close)
+  })).reverse();
+}
+
+// Render chart
+async function renderChart(symbol){
+  const chartContainer = document.getElementById('tv-widget-wrap');
+  chartContainer.innerHTML='';
+  const chart = LightweightCharts.createChart(chartContainer,{width:chartContainer.clientWidth,height:420,
+    layout:{backgroundColor:'#ffffff',textColor:'#000000'},
+    grid:{vertLines:{color:'#eee'},horzLines:{color:'#eee'}},
+    priceScale:{borderColor:'#ccc'},
+    timeScale:{borderColor:'#ccc',timeVisible:true,secondsVisible:false}
+  });
+  const series = chart.addCandlestickSeries({
+    upColor:'#26a69a',downColor:'#ef5350',borderVisible:false,wickUpColor:'#26a69a',wickDownColor:'#ef5350'
+  });
+  const data = await fetchOHLC(symbol);
+  series.setData(data);
+  // live price
+  if(priceInterval) clearInterval(priceInterval);
+  priceInterval=setInterval(async()=>{
+    const p=await fetchPrice(symbol);
+    document.getElementById('live-price').textContent=money(p);
+    const t=Math.floor(Date.now()/1000);
+    series.update({time:t,open:p,high:p,low:p,close:p});
+  },5000);
+}
+
+// Search autocomplete
+let suggestTimeout=null;
+document.getElementById('search-input').addEventListener('input',async(e)=>{
+  const q=e.target.value.trim();
+  const box=document.getElementById('suggestions');
+  if(!q){ box.innerHTML=''; box.classList.add('hidden'); return; }
+  if(suggestTimeout) clearTimeout(suggestTimeout);
+  suggestTimeout=setTimeout(async()=>{
+    const res=await fetch(`${BASE_URL}/symbol_search?symbol=${q}&apikey=${API_KEY}`);
+    const data=await res.json();
+    box.innerHTML='';
+    (data.data||[]).slice(0,10).forEach(it=>{
+      const div=document.createElement('div');
+      div.className='suggest-item';
+      div.textContent=`${it.symbol} - ${it.name}`;
+      div.onclick=()=>{ selectedSymbol=it.symbol; document.getElementById('stock-name').textContent=`${it.name} (${it.symbol})`; renderChart(selectedSymbol); box.innerHTML=''; box.classList.add('hidden'); };
+      box.appendChild(div);
+    });
+    box.classList.remove('hidden');
+  },300);
+});
+
+// Search button
+document.getElementById('btn-search').onclick=()=>{
+  const q=document.getElementById('search-input').value.trim();
+  if(q) selectedSymbol=q; renderChart(selectedSymbol);
+};
+
+// Portfolio buy/sell
+async function buyStock(){ if(!selectedSymbol) return alert('Select stock'); const qty=Number(document.getElementById('qty').value); if(!qty) return; const price=await fetchPrice(selectedSymbol); const cost=price*qty; if(currentUser.balance<cost) return alert('Insufficient balance'); currentUser.balance-=cost; currentUser.portfolio[selectedSymbol]=currentUser.portfolio[selectedSymbol]||{qty:0,avg:0}; const prev=currentUser.portfolio[selectedSymbol]; const newQty=prev.qty+qty; const newAvg=((prev.avg*prev.qty)+(price*qty))/newQty; currentUser.portfolio[selectedSymbol]={qty:newQty,avg:newAvg}; currentUser.trades.push({type:'buy',symbol:selectedSymbol,qty,price,time:Date.now()}); refreshPortfolio(); }
+async function sellStock(){ if(!selectedSymbol) return alert('Select stock'); const qty=Number(document.getElementById('qty').value); if(!qty) return; const holding=currentUser.portfolio[selectedSymbol]; if(!holding||holding.qty<qty) return alert('Not enough qty'); const price=await fetchPrice(selectedSymbol); const proceeds=price*qty; currentUser.balance+=proceeds; holding.qty-=qty; if(holding.qty<=0) delete currentUser.portfolio[selectedSymbol]; currentUser.trades.push({type:'sell',symbol:selectedSymbol,qty,price,time:Date.now()}); refreshPortfolio(); }
+document.getElementById('btn-buy').onclick=buyStock;
+document.getElementById('btn-sell').onclick=sellStock;
+
+function refreshPortfolio(){
+  document.getElementById('balance').textContent=money(currentUser.balance);
+  const tbody=document.querySelector('#portfolio-table tbody');
+  tbody.innerHTML='';
+  for(const sym in currentUser.portfolio){
+    const h=currentUser.portfolio[sym];
+    fetchPrice(sym).then(p=>{
+      const tr=document.createElement('tr');
+      tr.innerHTML=`<td>${sym}</td><td>${h.qty}</td><td>${money(h.avg)}</td><td>${money(p)}</td><td>${money(p*h.qty)}</td>`;
+      tbody.appendChild(tr);
+    });
+  }
+  const log=document.getElementById('trade-log');
+  log.innerHTML='';
+  currentUser.trades.slice().reverse().forEach(t=>{
+    const li=document.createElement('li');
+    li.className='small';
+    li.textContent=`[${new Date(t.time).toLocaleString()}] ${t.type.toUpperCase()} ${t.symbol} x ${t.qty} @ ${money(t.price)}`;
+    log.appendChild(li);
+  });
+}
+
+// Fetch indices and top gainers/losers
+async function fetchMarketSummary(){
+  const indicesList=['NSE:NIFTY50','NSE:SENSEX','NSE:BANKNIFTY'];
+  const indicesDiv=document.getElementById('indices'); indicesDiv.innerHTML='';
+  for(const idx of indicesList){
+    const res=await fetch(`${BASE_URL}/quote?symbol=${idx}&apikey=${API_KEY}`);
+    const data=await res.json();
+    const change=parseFloat(data.percent_change);
+    const div=document.createElement('div'); div.className='index-card';
+    div.innerHTML=`<span>${data.symbol}</span><span>${money(parseFloat(data.close))} <span class="${change>=0?'green':'red'}">(${change}%)</span></span>`;
+    indicesDiv.appendChild(div);
+  }
+
+  // Top Gainers & Losers
+  const markets=['NSE']; // For simplicity
+  for(const type of ['gainers','losers']){
+    const table=document.getElementById(type==='gainers'?'gainers-table':'losers-table').querySelector('tbody');
+    table.innerHTML='';
+    const res=await fetch(`${BASE_URL}/top/${type}?symbol=${markets[0]}&apikey=${API_KEY}`);
+    const data=await res.json();
+    (data.data||[]).slice(0,10).forEach(st=>{
+      const tr=document.createElement('tr');
+      const change=parseFloat(st.percent_change);
+      tr.innerHTML=`<td>${st.symbol}</td><td>${money(parseFloat(st.close))}</td><td class="${change>=0?'green':'red'}">${change}%</td>`;
+      table.appendChild(tr);
+    });
+  }
+}
+
+fetchMarketSummary();
+setInterval(fetchMarketSummary,60000); // refresh every 1 min
+</script>
+
+</body>
+</html>
